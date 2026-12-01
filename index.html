@@ -185,29 +185,21 @@ function accountOf(username){
   for (const p of feed.people) for (const a of p.accounts) if (a.username === username) return {person: p, account: a};
   return {person: null, account: {username, displayName: username, avatarUrl: ''}};
 }
-function render(){
+function currentPerson(){
   const people = feed.people || [];
-  if (!people.length){ app.innerHTML = '<div class="empty">まだ何もありません</div>'; return; }
+  if (!people.length) return null;
   if (!filterPerson || !people.some(p => p.slug === filterPerson)) filterPerson = people[0].slug;
-  const person = people.find(p => p.slug === filterPerson);
+  return people.find(p => p.slug === filterPerson);
+}
+function resultsHtml(){
+  const person = currentPerson();
+  if (!person) return '';
   const userSet = new Set(person.accounts.map(a => a.username));
   let posts = (feed.posts || []).filter(t => userSet.has(t.username));
   if (filterAccount) posts = posts.filter(t => t.username === filterAccount);
   if (keyword) posts = posts.filter(t => t.text.includes(keyword));
 
   let h = '';
-  h += `<header class="top"><h1>${esc(person.name)}のポスト</h1><div class="sub">${esc(person.bio || '')}</div></header><div class="rule"></div>`;
-  const upd = lastFetch ? `最終更新 ${lastFetch.getHours().toString().padStart(2,'0')}:${lastFetch.getMinutes().toString().padStart(2,'0')}` : '';
-  h += `<div class="bar"><span class="upd">${upd}</span><button id="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? '更新中…' : '↻ 更新'}</button></div>`;
-  if (people.length > 1){
-    h += '<div class="chips">' + people.map(p =>
-      `<span class="chip ${p.slug === filterPerson ? 'on' : ''}" data-person="${esc(p.slug)}">${esc(p.name)}</span>`).join('') + '</div>';
-  }
-  h += '<div class="chips"><span class="chip ' + (filterAccount ? '' : 'on') + '" data-acc="">すべて</span>' +
-    person.accounts.map(a =>
-      `<span class="chip ${filterAccount === a.username ? 'on' : ''}" data-acc="${esc(a.username)}">@${esc(a.username)}（${a.postCount}）</span>`).join('') + '</div>';
-  h += `<div class="search"><input id="kw" type="search" placeholder="キーワードで探す" value="${esc(keyword)}"></div>`;
-
   if (!posts.length) h += '<div class="empty">ポストがありません</div>';
   let lastDay = '';
   for (const t of posts){
@@ -243,7 +235,7 @@ function render(){
       <div class="counts"><span>♥ ${t.likeCount}</span><span>↻ ${t.retweetCount}</span><span>表示 ${t.viewCount}</span><span class="open-hint">Xで開く ↗</span></div>
     </article>`;
   }
-  const personTotal = person.accounts.reduce((s, a) => s + (a.postCount || 0), 0);
+  const personTotal = person.accounts.reduce((sum, a) => sum + (a.postCount || 0), 0);
   const loadedCount = (feed.posts || []).filter(t => userSet.has(t.username)).length;
   if (personTotal > 0){
     h += `<div class="more"><div class="more-info">${loadedCount}件を表示中（全${personTotal}件）</div>`;
@@ -251,6 +243,35 @@ function render(){
       h += `<button id="more" ${loadingMore ? 'disabled' : ''}>${loadingMore ? '読み込み中…' : '過去をもっと読み込む'}</button>`;
     h += '</div>';
   }
+  return h;
+}
+function bindResults(){
+  const mb = document.getElementById('more');
+  if (mb) mb.onclick = () => { loadMore(); };
+  app.querySelectorAll('.card').forEach(c => c.addEventListener('click', e => {
+    if (e.target.closest('a')) return;
+    window.open(c.dataset.url, '_blank');
+  }));
+  app.querySelectorAll('a[data-ext]').forEach(a => a.addEventListener('click', e => e.stopPropagation()));
+}
+function render(){
+  const people = feed.people || [];
+  if (!people.length){ app.innerHTML = '<div class="empty">まだ何もありません</div>'; return; }
+  const person = currentPerson();
+
+  let h = '';
+  h += `<header class="top"><h1>${esc(person.name)}のポスト</h1><div class="sub">${esc(person.bio || '')}</div></header><div class="rule"></div>`;
+  const upd = lastFetch ? `最終更新 ${lastFetch.getHours().toString().padStart(2,'0')}:${lastFetch.getMinutes().toString().padStart(2,'0')}` : '';
+  h += `<div class="bar"><span class="upd">${upd}</span><button id="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? '更新中…' : '↻ 更新'}</button></div>`;
+  if (people.length > 1){
+    h += '<div class="chips">' + people.map(p =>
+      `<span class="chip ${p.slug === filterPerson ? 'on' : ''}" data-person="${esc(p.slug)}">${esc(p.name)}</span>`).join('') + '</div>';
+  }
+  h += '<div class="chips"><span class="chip ' + (filterAccount ? '' : 'on') + '" data-acc="">すべて</span>' +
+    person.accounts.map(a =>
+      `<span class="chip ${filterAccount === a.username ? 'on' : ''}" data-acc="${esc(a.username)}">@${esc(a.username)}（${a.postCount}）</span>`).join('') + '</div>';
+  h += `<div class="search"><input id="kw" type="search" placeholder="キーワードで探す" value="${esc(keyword)}"></div>`;
+  h += `<div id="results">${resultsHtml()}</div>`;
   h += '<p class="foot">新しいポストは自動で積み上がります</p>';
   h += '<div class="keychg"><button id="keychg-open" class="keychg-btn">合言葉を変更</button><div id="keychg-area"></div></div>';
   app.innerHTML = h;
@@ -276,17 +297,15 @@ function render(){
       }
     };
   };
-  const mb = document.getElementById('more');
-  if (mb) mb.onclick = () => { loadMore(); };
   app.querySelectorAll('[data-person]').forEach(el => el.onclick = () => { filterPerson = el.dataset.person; filterAccount = ''; render(); });
   app.querySelectorAll('[data-acc]').forEach(el => el.onclick = () => { filterAccount = el.dataset.acc; render(); });
   const kw = document.getElementById('kw');
-  kw.oninput = () => { keyword = kw.value; const pos = kw.selectionStart; render(); const k2 = document.getElementById('kw'); k2.focus(); k2.setSelectionRange(pos, pos); };
-  app.querySelectorAll('.card').forEach(c => c.addEventListener('click', e => {
-    if (e.target.closest('a')) return;
-    window.open(c.dataset.url, '_blank');
-  }));
-  app.querySelectorAll('a[data-ext]').forEach(a => a.addEventListener('click', e => e.stopPropagation()));
+  kw.oninput = () => {
+    keyword = kw.value;
+    const r = document.getElementById('results');
+    if (r){ r.innerHTML = resultsHtml(); bindResults(); }
+  };
+  bindResults();
 }
 async function load(keepOnError){
   const key = getKey();
